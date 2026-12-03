@@ -17,7 +17,7 @@ Open it in Snowsight as a **Git-backed workspace** (**Projects** » **Workspaces
 | `checks.ipynb` | After each step. Notebook with one CHECK section per step; every row should say PASS. |
 | `teardown.sql` | When you're done. Removes everything the lab created. |
 | `optional/agents.sql` | Optional. Compares two Cortex Agents on the same questions. |
-| `evals/questions.yaml` | Optional. 18 questions with expected answers, for `/context-builder run eval` in CoCo (or `$context-builder` in the Cortex Code CLI). |
+| `evals/questions.yaml` | Optional. 18 questions with expected answers, for `/context-builder run eval` in CoCo. |
 | `evals/answer_key.sql` | Optional. Computes the expected answer to each eval question from the data. |
 
 ## Expected results
