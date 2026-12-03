@@ -89,14 +89,17 @@ FROM (
 -- -----------------------------------------------------------------------------
 -- CHECK 4 - after the Cortex Sense build
 -- A context that is still building shows a last-processed date in 1970.
--- Documents for tables outside the semantic view, such as T320, can show up
--- after the context is processed, so the second row looks one up.
+-- The second row looks up T320, a table outside the semantic view. The first
+-- build can miss tables that are minutes old: if the first row passes and the
+-- second still says not yet, run Part 1 of sense.sql again to rebuild.
 -- Re-run this block every few minutes until both rows say PASS.
 -- -----------------------------------------------------------------------------
 USE ROLE SENSE_ONTOLOGY_ROLE;
 USE WAREHOUSE SENSE_ONTOLOGY_WH;
 SELECT check_name, expected, actual,
-       IFF(actual = expected, 'PASS', 'FAIL (still building, check again in a few minutes)') AS result
+       IFF(actual = expected, 'PASS',
+           IFF(check_name LIKE 'T320%', 'FAIL (once the first row passes, run Part 1 of sense.sql again)',
+               'FAIL (still building, check again in a few minutes)')) AS result
 FROM (
   SELECT 'PROCUREMENT context processed' AS check_name,
          'processed' AS expected,
