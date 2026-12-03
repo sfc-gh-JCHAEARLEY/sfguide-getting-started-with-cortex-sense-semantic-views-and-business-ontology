@@ -5,7 +5,8 @@
 # tables that are outside the semantic view and only Cortex Sense documents.
 # Expected answers come from evals/answer_key.sql.
 #
-# Run them with $context-builder run eval in the Cortex Code CLI (see the guide).
+# Run them with /context-builder run eval in CoCo, or $context-builder in the Cortex Code
+# CLI (see the guide).
 
 questions:
   # --- Routine: the semantic view is enough --------------------------------------
