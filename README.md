@@ -13,8 +13,8 @@ Open it in Snowsight as a **Git-backed workspace** (**Projects** » **Workspaces
 | `setup.sql` | Setup. Creates `SENSE_ONTOLOGY_ROLE`, `SENSE_ONTOLOGY_WH`, `SENSE_ONTOLOGY_QS` and 17 SAP tables. Run it as ACCOUNTADMIN. |
 | `semantic_view.sql` | Step 1. Creates the `PROCUREMENT_SV` semantic view. |
 | `ontology.sql` | Step 2. Creates the Procurement and Logistics domains, and drafts, approves and connects 12 terms. |
-| `sense.sql` | Step 3. Builds the `PROCUREMENT` Cortex Sense context and shows what it found. |
-| `checks.sql` | After each step. Run the matching CHECK block; every row should say PASS. |
+| `sense.ipynb` | Step 3. Notebook that builds the `PROCUREMENT` Cortex Sense context and shows what it found. |
+| `checks.ipynb` | After each step. Notebook with one CHECK section per step; every row should say PASS. |
 | `teardown.sql` | When you're done. Removes everything the lab created. |
 | `optional/agents.sql` | Optional. Compares two Cortex Agents on the same questions. |
 | `evals/questions.yaml` | Optional. 18 questions with expected answers, for `$context-builder run eval` in the Cortex Code CLI. |
@@ -28,12 +28,13 @@ Open it in Snowsight as a **Git-backed workspace** (**Projects** » **Workspaces
 | What is our on-time delivery rate? | 66.67% | 90% carrier-reported |
 | How many storage locations does plant PLT-001 have? | 3 | |
 
-The optional eval in `evals/` scores an agent over the Cortex Sense context on 18 questions: 4 the semantic view answers on its own, 8 that need an approved ontology term, and 6 about tables outside the semantic view. In our test it scored a mean answer correctness of 0.91, once CHECK 4 showed the tables outside the semantic view were documented.
+The optional eval in `evals/` scores an agent over the Cortex Sense context on 18 questions: 4 the semantic view answers on its own, 8 that need an approved ontology term, and 6 about tables outside the semantic view. In our test it scored a mean answer correctness of 0.91, on a build that had documented all 17 SAP tables.
 
 ## Clean up
 
 1. Open `teardown.sql` and run it. It deletes the Cortex Sense context, empties and deletes the two ontology domains (only if they carry this lab's `[sense-ontology-qs]` marker), and drops the database, warehouse, role and the `GITHUB_SENSE_ONTOLOGY_LAB` API integration.
-2. Delete your lab workspace in **Projects** » **Workspaces**, then the SQL file in **My Workspace**.
+2. Suspend the notebook service (in a notebook, **Connected** » hover over the service » **Suspend**).
+3. Delete your lab workspace in **Projects** » **Workspaces**, then the SQL file in **My Workspace**.
 
 ## License
 

@@ -138,7 +138,7 @@ SELECT SYSTEM$CREATE_ONTOLOGY_ASSOCIATION('Logistics.Carrier',
 
 -- -----------------------------------------------------------------------------
 -- Part 6: read it back. A call that returns "error": false has not necessarily
--- been saved, so count what the ontology actually holds (checks.sql CHECK 3
+-- been saved, so count what the ontology actually holds (checks.ipynb CHECK 3
 -- does the same with PASS/FAIL), then see who approved the official metric.
 -- -----------------------------------------------------------------------------
 SELECT d.value:name::STRING AS domain,

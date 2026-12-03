@@ -45,10 +45,12 @@ GRANT ROLE SENSE_ONTOLOGY_ROLE TO USER IDENTIFIER($MY_USER);
 -- CoCo and Cortex Agents need CORTEX_USER. Building a Cortex Sense context needs
 -- CORTEX_SENSE_USER. Creating an ontology domain needs CREATE ONTOLOGY DOMAIN.
 -- Running the optional eval with $context-builder needs EXECUTE TASK.
+-- The notebooks (sense.ipynb, checks.ipynb) run on the default compute pool.
 GRANT DATABASE ROLE SNOWFLAKE.CORTEX_USER TO ROLE SENSE_ONTOLOGY_ROLE;
 GRANT DATABASE ROLE SNOWFLAKE.CORTEX_SENSE_USER TO ROLE SENSE_ONTOLOGY_ROLE;
 GRANT CREATE ONTOLOGY DOMAIN ON ACCOUNT TO ROLE SENSE_ONTOLOGY_ROLE;
 GRANT EXECUTE TASK ON ACCOUNT TO ROLE SENSE_ONTOLOGY_ROLE;
+GRANT USAGE ON COMPUTE POOL SYSTEM_COMPUTE_POOL_CPU TO ROLE SENSE_ONTOLOGY_ROLE;
 
 CREATE WAREHOUSE IF NOT EXISTS SENSE_ONTOLOGY_WH
   WAREHOUSE_SIZE = XSMALL
@@ -586,7 +588,7 @@ SELECT * FROM VALUES ('043','Electronics'),('044','Chemicals'),('045','Metals'),
 
 
 -- -----------------------------------------------------------------------------
--- Done. Expected: 17 tables in SENSE_ONTOLOGY_QS.SAP. checks.sql CHECK 1 confirms it.
+-- Done. Expected: 17 tables in SENSE_ONTOLOGY_QS.SAP. checks.ipynb CHECK 1 confirms it.
 -- -----------------------------------------------------------------------------
 SELECT COUNT(*) AS sap_tables
 FROM SENSE_ONTOLOGY_QS.INFORMATION_SCHEMA.TABLES
