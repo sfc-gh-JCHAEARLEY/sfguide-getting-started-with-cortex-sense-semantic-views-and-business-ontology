@@ -17,6 +17,8 @@ Open it in Snowsight as a **Git-backed workspace** (**Projects** » **Workspaces
 | `checks.sql` | After each step. Run the matching CHECK block; every row should say PASS. |
 | `teardown.sql` | When you're done. Removes everything the lab created. |
 | `optional/agents.sql` | Optional. Compares two Cortex Agents on the same questions. |
+| `evals/questions.yaml` | Optional. 18 questions with expected answers, for `$context-builder run eval` in the Cortex Code CLI. |
+| `evals/answer_key.sql` | Optional. Computes the expected answer to each eval question from the data. |
 
 ## Expected results
 
@@ -25,6 +27,8 @@ Open it in Snowsight as a **Git-backed workspace** (**Projects** » **Workspaces
 | How many suppliers do we have? | 14 | 15 vendor records |
 | What is our on-time delivery rate? | 66.67% | 90% carrier-reported |
 | How many storage locations does plant PLT-001 have? | 3 | |
+
+The optional eval in `evals/` scores an agent over the Cortex Sense context on 18 questions: 4 the semantic view answers on its own, 8 that need an approved ontology term, and 6 about tables outside the semantic view. In our test it scored a mean answer correctness of 0.91, once CHECK 4 showed the tables outside the semantic view were documented.
 
 ## Clean up
 

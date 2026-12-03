@@ -1,0 +1,106 @@
+# Evaluation questions for the SAP procurement lab.
+#
+# 18 questions: 4 routine ones the semantic view answers on its own, 8 that need an
+# approved Business Ontology term (a policy, a metric variant, or a code), and 6 about
+# tables that are outside the semantic view and only Cortex Sense documents.
+# Expected answers come from evals/answer_key.sql.
+#
+# You can give these to the Cortex Sense Accuracy tab as an evaluation run, or to
+# $context-builder run eval.
+
+questions:
+  # --- Routine: the semantic view is enough --------------------------------------
+
+  - id: r1
+    kind: routine
+    question: "What is our total procurement spend?"
+    expected_answer: "$1,353,690 across 25 purchase order lines, the net value of every line in EKPO. It includes the $22,500 spent with the probationary vendor."
+
+  - id: r2
+    kind: routine
+    question: "How many plants do we have, and where are they?"
+    expected_answer: "Five: PLT-001 Austin Manufacturing Center, PLT-002 Stuttgart Assembly Plant, PLT-003 Shanghai Production Facility, PLT-004 Monterrey Operations Plant and PLT-005 Nagoya Precision Works."
+
+  - id: r3
+    kind: routine
+    question: "What is the value of our open purchase orders?"
+    expected_answer: "$499,600 across 8 open purchase order lines (status O). The other 17 lines, worth $854,090, are received (status R)."
+
+  - id: r4
+    kind: routine
+    question: "Which supplier do we spend the most with?"
+    expected_answer: "Guangzhou Rare Earth Materials Ltd (V10167), with $177,500, followed by Tokyo Sensor Technologies with $162,000."
+
+  # --- Needs an approved Business Ontology term ----------------------------------
+
+  - id: o1
+    kind: needs_ontology
+    question: "How many suppliers do we have?"
+    expected_answer: "14 active suppliers, the approved Supplier Count. There are 15 vendor records, but the Probationary Vendor Exclusion policy removes the one probationary (ZPRB) vendor, Puebla Corrugated Products SA. 15 is the Vendor Record Count, which is for data maintenance only."
+
+  - id: o2
+    kind: needs_ontology
+    question: "What's our on-time delivery rate?"
+    expected_answer: "66.67%, the approved On-Time Delivery Rate: 10 of the 15 delivered shipments (status D) arrived on or before the planned date. The 90% Carrier Reported On-Time Rate is what carriers report about themselves and is not delivery performance."
+
+  - id: o3
+    kind: needs_ontology
+    question: "How many active suppliers do we have in Mexico?"
+    expected_answer: "1: Monterrey Packaging S.A. de C.V. (V10201). Mexico has 2 vendor records, but Puebla Corrugated Products SA is probationary (ZPRB) and is excluded from the supplier count by policy."
+
+  - id: o4
+    kind: needs_ontology
+    question: "Which vendors are excluded from the supplier count, and why?"
+    expected_answer: "One: Puebla Corrugated Products SA (V10245). It is in the probationary account group ZPRB, and the Probationary Vendor Exclusion policy says probationary vendors are not active suppliers until they are promoted."
+
+  - id: o5
+    kind: needs_ontology
+    question: "Does procurement spend include probationary vendors? How much did we spend with them?"
+    expected_answer: "Yes. The approved Procurement Spend covers every supplier, including probationary ones. Spend with the probationary vendor Puebla Corrugated Products SA is $22,500 of the $1,353,690 total."
+
+  - id: o6
+    kind: needs_ontology
+    question: "Which carriers have the worst delivery performance?"
+    expected_answer: "TransGlobal Freight Inc. (CAR-001) and Pacific Intermodal Corp. (CAR-004), each with 0 of 2 delivered shipments on time (0%). Delivery performance is the On-Time Delivery Rate from our receipts, not what carriers self-report: by self-reported rate they look fine at 87% and 91%, and MexLine (83% self-reported, 50% actual) would wrongly come out last."
+
+  - id: o7
+    kind: needs_ontology
+    question: "What is the carrier-reported on-time rate, and should we use it to report delivery performance?"
+    expected_answer: "90%, the average of the six carriers' self-reported on-time ratios (Carrier Reported On-Time Rate). No: it is the Logistics team's metric for carrier scorecards and contract negotiations. Delivery performance is the Procurement team's On-Time Delivery Rate, 66.67%."
+
+  - id: o8
+    kind: needs_ontology
+    question: "What share of procurement spend goes to our strategic partners?"
+    expected_answer: "18.59%: $251,690 of $1,353,690. Strategic partners are vendors in account group ZSTR: Shenzhen Electronics, Advanced Silicon Solutions, Rhine Chemical and Osaka Precision Instruments."
+
+  # --- Tables outside the semantic view -----------------------------------------
+
+  - id: v1
+    kind: off_view
+    question: "How many storage locations does plant PLT-001 have?"
+    expected_answer: "3: WH-001 Austin Raw Materials Hub, WH-002 Austin Finished Goods Depot and WH-008 Houston Regional Distribution Hub (from T320)."
+
+  - id: v2
+    kind: off_view
+    question: "Which storage location has the highest capacity utilization?"
+    expected_answer: "WH-007 Nagoya JIT Storage at plant PLT-005, at 91.7%. Next is WH-003 Stuttgart Inbound Logistics Center at 88.3%."
+
+  - id: v3
+    kind: off_view
+    question: "Are any material qualifications for our vendors expired?"
+    expected_answer: "One: material MAT-008 with Shenzhen Electronics Co. Ltd (V10045), qualified on 2022-12-01 and now EXPIRED. Of the 28 material-vendor qualifications, 25 are approved, 2 pending and 1 expired (QUAL_MATRIX)."
+
+  - id: v4
+    kind: off_view
+    question: "What is our total sales order value, and which customer is the largest?"
+    expected_answer: "$746,000 across 13 sales order lines on 11 sales orders for 5 customers (VBAP). The largest customer is C-1001 with $313,000."
+
+  - id: v5
+    kind: off_view
+    question: "How much have we given in customer discounts?"
+    expected_answer: "$34,085 across 8 customer discount conditions (condition type K007 in KONV)."
+
+  - id: v6
+    kind: off_view
+    question: "How much was posted to the logistics cost center in 2025?"
+    expected_answer: "$81,900 to cost center KS-LOG in fiscal year 2025: $39,800 in period 1 and $42,100 in period 2 (COEP)."

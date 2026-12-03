@@ -89,17 +89,28 @@ FROM (
 -- -----------------------------------------------------------------------------
 -- CHECK 4 - after the Cortex Sense build
 -- A context that is still building shows a last-processed date in 1970.
--- Re-run this block every few minutes until it says PASS.
+-- Documents for tables outside the semantic view, such as T320, can show up
+-- after the context is processed, so the second row looks one up.
+-- Re-run this block every few minutes until both rows say PASS.
 -- -----------------------------------------------------------------------------
 USE ROLE SENSE_ONTOLOGY_ROLE;
 USE WAREHOUSE SENSE_ONTOLOGY_WH;
-SELECT 'PROCUREMENT context processed' AS check_name,
-       'processed' AS expected,
-       IFF(c.value:last_processed_at::STRING LIKE '1970%', 'building', 'processed') AS actual,
+SELECT check_name, expected, actual,
        IFF(actual = expected, 'PASS', 'FAIL (still building, check again in a few minutes)') AS result
-FROM TABLE(FLATTEN(INPUT => PARSE_JSON(SYSTEM$CORTEX_AGENT_CORTEX_CONTEXT_BUILDER('{"action":"list-contexts"}')):response_structured:cortex_contexts)) c
-WHERE c.value:database_name::STRING = 'SENSE_ONTOLOGY_QS'
-  AND c.value:name::STRING = 'PROCUREMENT';
+FROM (
+  SELECT 'PROCUREMENT context processed' AS check_name,
+         'processed' AS expected,
+         IFF(c.value:last_processed_at::STRING LIKE '1970%', 'building', 'processed') AS actual
+  FROM TABLE(FLATTEN(INPUT => PARSE_JSON(SYSTEM$CORTEX_AGENT_CORTEX_CONTEXT_BUILDER('{"action":"list-contexts"}')):response_structured:cortex_contexts)) c
+  WHERE c.value:database_name::STRING = 'SENSE_ONTOLOGY_QS'
+    AND c.value:name::STRING = 'PROCUREMENT'
+  UNION ALL
+  SELECT 'T320 (outside the semantic view) documented',
+         'documented',
+         IFF(COUNT_IF(d.value:entity_key::STRING = 'SENSE_ONTOLOGY_QS.SAP.T320') > 0, 'documented', 'not yet')
+  FROM TABLE(FLATTEN(INPUT => PARSE_JSON(SYSTEM$CORTEX_AGENT_CORTEX_CONTEXT(
+    '{"request_structured": {"query": "storage location", "fully_qualified_names": ["SENSE_ONTOLOGY_QS.SAP.T320"], "max_results": 1}}')):response_structured:documents)) d
+);
 
 -- -----------------------------------------------------------------------------
 -- CHECK 5 - the answers to the Ask CoCo questions

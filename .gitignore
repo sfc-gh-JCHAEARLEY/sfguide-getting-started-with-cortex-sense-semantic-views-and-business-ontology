@@ -1,2 +1,4 @@
 .DS_Store
 .env
+.sense/
+cortex_project/

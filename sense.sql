@@ -25,8 +25,8 @@
 --                      domains
 --
 -- Part 1 saves the scope and starts the build, which runs in the background
--- for a few minutes. Run checks.sql CHECK 4 until it says PASS, then run
--- Part 2 to see what Cortex Sense found. Re-running Part 1 saves the scope
+-- for a few minutes. Run checks.sql CHECK 4 until both rows say PASS, then
+-- run Part 2 to see what Cortex Sense found. Re-running Part 1 saves the scope
 -- again and rebuilds.
 -- =============================================================================
 
@@ -79,11 +79,19 @@ BEGIN
 
   -- 1. Create the context.
   payload := OBJECT_CONSTRUCT('action', 'create-context', 'parameters', location)::STRING;
-  -- On a re-run the context already exists; keep it and save the scope again.
-  result := (SELECT SYSTEM$CORTEX_AGENT_CORTEX_CONTEXT_BUILDER(:payload));
-  IF (PARSE_JSON(result):error::BOOLEAN AND NOT CONTAINS(result, 'AlreadyExists')) THEN
-    RETURN 'create-context failed: ' || result;
-  END IF;
+  -- On a re-run the context already exists and the call raises an error;
+  -- keep the context and save the scope again. Any other error stops here.
+  BEGIN
+    result := (SELECT SYSTEM$CORTEX_AGENT_CORTEX_CONTEXT_BUILDER(:payload));
+    IF (PARSE_JSON(result):error::BOOLEAN) THEN
+      RETURN 'create-context failed: ' || result;
+    END IF;
+  EXCEPTION
+    WHEN OTHER THEN
+      IF (NOT CONTAINS(SQLERRM, 'already exists')) THEN
+        RAISE;
+      END IF;
+  END;
 
   -- 2. Save the scope.
   payload := OBJECT_CONSTRUCT('action', 'put-stage-file', 'parameters',
@@ -100,7 +108,7 @@ BEGIN
     RETURN 'starting the build failed: ' || result;
   END IF;
 
-  RETURN 'Context ' || context_name || ' saved. The build is running: run CHECK 4 in checks.sql until it says PASS.';
+  RETURN 'Context ' || context_name || ' saved. The build is running: run CHECK 4 in checks.sql until both rows say PASS.';
 END;
 $$;
 
