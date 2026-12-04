@@ -17,7 +17,7 @@
 -- Clean up: remove everything this quickstart created.
 --
 -- Run this file top to bottom (Run All). Part 1 runs as the lab role and
--- removes the Cortex Sense context and the two ontology domains. Part 2 runs
+-- removes the Cortex Sense contexts and the two ontology domains. Part 2 runs
 -- as ACCOUNTADMIN and drops the database, warehouse, role and API integration.
 --
 -- Ontology domains are account-level, so dropping the database does not
@@ -30,13 +30,37 @@
 USE ROLE SENSE_ONTOLOGY_ROLE;
 USE WAREHOUSE SENSE_ONTOLOGY_WH;
 
--- The context lives in SENSE_ONTOLOGY_QS.SAP and would also go with the
--- database; deleting it first stops its background refresh straight away.
-SELECT SYSTEM$CORTEX_AGENT_CORTEX_CONTEXT_BUILDER('{"action":"delete-context","parameters":{"name":"PROCUREMENT","database_name":"SENSE_ONTOLOGY_QS","schema_name":"SAP"}}');
+-- Contexts live in SENSE_ONTOLOGY_QS and would also go with the database;
+-- deleting them first stops their background refresh straight away. The
+-- context-builder skill names a context after its domain, so every context in
+-- the database is deleted, whatever it is called.
+EXECUTE IMMEDIATE $$
+DECLARE
+  report STRING DEFAULT '';
+  c CURSOR FOR
+    SELECT c.value:database_name::STRING AS db, c.value:schema_name::STRING AS sch, c.value:name::STRING AS nm
+    FROM TABLE(FLATTEN(INPUT => PARSE_JSON(SYSTEM$CORTEX_AGENT_CORTEX_CONTEXT_BUILDER('{"action":"list-contexts"}')):response_structured:cortex_contexts)) c
+    WHERE c.value:database_name::STRING = 'SENSE_ONTOLOGY_QS';
+BEGIN
+  FOR rec IN c DO
+    LET payload STRING := OBJECT_CONSTRUCT('action', 'delete-context', 'parameters',
+      OBJECT_CONSTRUCT('name', rec.nm, 'database_name', rec.db, 'schema_name', rec.sch))::STRING;
+    -- A failed call raises an error; report it and carry on with the clean up.
+    BEGIN
+      LET r STRING := (SELECT SYSTEM$CORTEX_AGENT_CORTEX_CONTEXT_BUILDER(:payload));
+      report := report || rec.sch || '.' || rec.nm || ': ' || IFF(PARSE_JSON(r):error::BOOLEAN, 'not deleted: ' || r, 'deleted') || '. ';
+    EXCEPTION
+      WHEN OTHER THEN
+        report := report || rec.sch || '.' || rec.nm || ': not deleted: ' || SQLERRM || '. ';
+    END;
+  END FOR;
+  RETURN IFF(report = '', 'No Cortex Sense contexts in SENSE_ONTOLOGY_QS.', report);
+END;
+$$;
 
 -- Other guides also create a domain named Procurement. A domain is deleted
 -- only if its description carries the [sense-ontology-qs] marker that
--- ontology.sql wrote; any other domain is left alone and reported.
+-- setup.sql wrote; any other domain is left alone and reported.
 EXECUTE IMMEDIATE $$
 DECLARE
   domains ARRAY DEFAULT ['Procurement', 'Logistics'];
@@ -48,7 +72,7 @@ BEGIN
     LET info VARIANT := (SELECT PARSE_JSON(SYSTEM$GET_ONTOLOGY_DOMAIN(:d)));
     IF (info:error::BOOLEAN) THEN
       report := report || d || ': not found. ';
-    ELSEIF (NOT CONTAINS(info:description::STRING, '[sense-ontology-qs]')) THEN
+    ELSEIF (NOT CONTAINS(COALESCE(info:description::STRING, ''), '[sense-ontology-qs]')) THEN
       report := report || d || ': not created by this lab, left in place. ';
     ELSE
       -- Representations, then relationships, then nodes: a domain with

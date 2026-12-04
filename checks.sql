@@ -31,7 +31,13 @@ FROM (
           WHERE TABLE_SCHEMA = 'SAP' AND TABLE_TYPE = 'BASE TABLE') AS actual
   UNION ALL SELECT 'Vendor master records (LFA1)', 15, (SELECT COUNT(*) FROM SENSE_ONTOLOGY_QS.SAP.LFA1)
   UNION ALL SELECT 'Shipments (LIKP)', 20, (SELECT COUNT(*) FROM SENSE_ONTOLOGY_QS.SAP.LIKP)
+  UNION ALL SELECT 'Lab ontology domains (Procurement, Logistics)', 2,
+    (SELECT COUNT(*) FROM TABLE(FLATTEN(INPUT => PARSE_JSON(SYSTEM$GET_ONTOLOGY_SUMMARY()):domains)) d
+     WHERE d.value:name::STRING IN ('Procurement', 'Logistics'))
 );
+
+-- The glossary file the skill reads in Step 2. Expect one row: glossary.md.
+LIST @SENSE_ONTOLOGY_QS.SAP.SENSE_SOURCES;
 
 -- -----------------------------------------------------------------------------
 -- CHECK 2 - after semantic_view.sql
@@ -52,68 +58,137 @@ FROM (
 );
 
 -- -----------------------------------------------------------------------------
--- CHECK 3 - after ontology.sql
--- Counts only what belongs to the Procurement and Logistics domains, so other
--- domains in your account don't change the result.
+-- CHECK 3 - after each Cortex Sense build (Steps 2 and 4)
+-- Re-run this block every few minutes until the first row says PASS. It
+-- passes once the latest build has finished; while a build is running it says
+-- "building". last_build_finished is when the latest finished build ended.
+-- The build may propose any number of drafts, so the draft rows are for
+-- information and are not part of PASS/FAIL. The last row checks T320
+-- (storage locations), a table outside the semantic view. Its document can
+-- show up a few minutes after the build finishes; the rebuild in Step 4 also
+-- picks up any table the first build missed.
+-- -----------------------------------------------------------------------------
+USE ROLE SENSE_ONTOLOGY_ROLE;
+USE WAREHOUSE SENSE_ONTOLOGY_WH;
+EXECUTE IMMEDIATE $$
+DECLARE
+  ctx_schema STRING;
+  ctx_name STRING;
+  started TIMESTAMP_LTZ;
+  res RESULTSET;
+BEGIN
+  -- The lab's context: PROCUREMENT if it exists, otherwise any context in SENSE_ONTOLOGY_QS.
+  ctx_name := (SELECT c.value:name::STRING
+               FROM TABLE(FLATTEN(INPUT => PARSE_JSON(SYSTEM$CORTEX_AGENT_CORTEX_CONTEXT_BUILDER('{"action":"list-contexts"}')):response_structured:cortex_contexts)) c
+               WHERE c.value:database_name::STRING = 'SENSE_ONTOLOGY_QS'
+               ORDER BY IFF(c.value:name::STRING = 'PROCUREMENT', 0, 1) LIMIT 1);
+  IF (ctx_name IS NULL) THEN
+    res := (SELECT 'Cortex Sense context in SENSE_ONTOLOGY_QS built' AS check_name, 'built' AS expected,
+                   'no context yet' AS actual, 'FAIL (check again in a few minutes)' AS result,
+                   NULL::STRING AS context, NULL::TIMESTAMP_LTZ AS last_build_finished);
+    RETURN TABLE(res);
+  END IF;
+  ctx_schema := (SELECT c.value:schema_name::STRING
+                 FROM TABLE(FLATTEN(INPUT => PARSE_JSON(SYSTEM$CORTEX_AGENT_CORTEX_CONTEXT_BUILDER('{"action":"list-contexts"}')):response_structured:cortex_contexts)) c
+                 WHERE c.value:database_name::STRING = 'SENSE_ONTOLOGY_QS' AND c.value:name::STRING = :ctx_name LIMIT 1);
+  -- When the latest build started (1970 while a new build is queued).
+  started := (SELECT IFF(c.value:last_processed_at::STRING LIKE '1970%', NULL, TRY_TO_TIMESTAMP_LTZ(c.value:last_processed_at::STRING))
+              FROM TABLE(FLATTEN(INPUT => PARSE_JSON(SYSTEM$CORTEX_AGENT_CORTEX_CONTEXT_BUILDER('{"action":"list-contexts"}')):response_structured:cortex_contexts)) c
+              WHERE c.value:database_name::STRING = 'SENSE_ONTOLOGY_QS' AND c.value:name::STRING = :ctx_name LIMIT 1);
+  res := (
+    WITH ev AS (
+      SELECT VALUE:status::STRING AS status,
+             TRY_TO_TIMESTAMP_LTZ(VALUE:start_time::STRING) AS build_start,
+             TRY_TO_TIMESTAMP_LTZ(VALUE:end_time::STRING) AS build_end,
+             VALUE:business_ontology:drafted::INT AS drafted
+      FROM TABLE(SNOWFLAKE.LOCAL.GET_AI_OBSERVABILITY_EVENTS('SENSE_ONTOLOGY_QS', :ctx_schema, :ctx_name, 'CORTEX SENSE'))
+      WHERE RECORD:"name"::STRING = 'CORTEX_SENSE_EVENT'
+      ORDER BY TIMESTAMP DESC LIMIT 1
+    ),
+    v AS (
+      SELECT CASE
+               WHEN :started IS NULL OR NOT EXISTS (SELECT 1 FROM ev) THEN 'building'
+               WHEN (SELECT build_start FROM ev) < DATEADD(second, -5, :started) THEN 'building'
+               WHEN (SELECT status FROM ev) = 'success' THEN 'built'
+               ELSE 'build failed'
+             END AS actual
+    )
+    SELECT 'Cortex Sense context in SENSE_ONTOLOGY_QS built' AS check_name, 'built' AS expected, actual,
+           IFF(actual = 'built', 'PASS', IFF(actual = 'building', 'FAIL (check again in a few minutes)', 'FAIL (see the skill''s build status)')) AS result,
+           :ctx_schema || '.' || :ctx_name AS context, (SELECT build_end FROM ev) AS last_build_finished
+    FROM v
+    UNION ALL
+    SELECT 'Drafts the latest build proposed (information only)', 'any',
+           COALESCE((SELECT drafted FROM ev)::STRING, 'none yet'), 'INFO', NULL, NULL
+    UNION ALL
+    SELECT 'Node drafts waiting in Procurement (information only)', 'any',
+           PARSE_JSON(SYSTEM$GET_ONTOLOGY_TERM_DRAFTS('Procurement')):count::STRING, 'INFO', NULL, NULL
+    UNION ALL
+    SELECT 'T320 (storage locations) documented', 'yes',
+           IFF(EXISTS (SELECT 1
+                       FROM TABLE(FLATTEN(INPUT => PARSE_JSON(SYSTEM$CORTEX_AGENT_CORTEX_CONTEXT(
+                         '{"request_structured": {"query": "storage location", "fully_qualified_names": ["SENSE_ONTOLOGY_QS.SAP.T320"], "max_results": 3}}')):response_structured:documents)) d
+                       WHERE d.value:entity_key::STRING = 'SENSE_ONTOLOGY_QS.SAP.T320'), 'yes', 'not yet'),
+           'INFO (if not yet, check again in a few minutes; the Step 4 rebuild also picks it up)', NULL, NULL);
+  RETURN TABLE(res);
+EXCEPTION
+  WHEN OTHER THEN
+    -- The build log isn't readable until the context's first build has started.
+    res := (SELECT 'Cortex Sense context in SENSE_ONTOLOGY_QS built' AS check_name, 'built' AS expected,
+                   'building' AS actual, 'FAIL (check again in a few minutes)' AS result,
+                   NULL::STRING AS context, NULL::TIMESTAMP_LTZ AS last_build_finished);
+    RETURN TABLE(res);
+END;
+$$;
+
+-- -----------------------------------------------------------------------------
+-- CHECK 4 - after you approve the drafts and add what only people know (Step 3)
+-- Names are matched ignoring case, spaces and hyphens, so "On-Time Delivery
+-- Rate" and "On Time Delivery Rate" are the same node. The policy row accepts
+-- any policy name, because Cortex Sense may propose its own.
 -- -----------------------------------------------------------------------------
 USE ROLE SENSE_ONTOLOGY_ROLE;
 USE WAREHOUSE SENSE_ONTOLOGY_WH;
 WITH g AS (SELECT PARSE_JSON(SYSTEM$GET_ONTOLOGY_GRAPH()) AS g),
 nodes AS (
-  SELECT t.value:termId::STRING AS term_id
+  SELECT t.value:termId::STRING AS term_id, t.value:domain::STRING AS domain,
+         t.value:itemKind::STRING AS kind,
+         REGEXP_REPLACE(LOWER(t.value:name::STRING), '[^a-z0-9]', '') AS key
   FROM g, LATERAL FLATTEN(INPUT => g:terms) t
   WHERE t.value:domain::STRING IN ('Procurement', 'Logistics')
 ),
 rels AS (
-  SELECT r.value FROM g, LATERAL FLATTEN(INPUT => g:relationships) r
-  WHERE r.value:sourceTermId::STRING IN (SELECT term_id FROM nodes)
+  SELECT s.key AS src, r.value:relationshipType::STRING AS type, t.key AS tgt
+  FROM g, LATERAL FLATTEN(INPUT => g:relationships) r
+  JOIN nodes s ON s.term_id = r.value:sourceTermId::STRING
+  JOIN nodes t ON t.term_id = r.value:targetTermId::STRING
 ),
 reps AS (
-  SELECT a.value FROM g, LATERAL FLATTEN(INPUT => g:associations) a
-  WHERE a.value:termId::STRING IN (SELECT term_id FROM nodes)
+  SELECT n.key, UPPER(a.value:subObjectName::STRING) AS metric
+  FROM g, LATERAL FLATTEN(INPUT => g:associations) a
+  JOIN nodes n ON n.term_id = a.value:termId::STRING
+  WHERE a.value:subObjectType::STRING = 'METRIC'
 )
 SELECT check_name, expected, actual, IFF(expected = actual, 'PASS', 'FAIL') AS result
 FROM (
-  SELECT 'Approved nodes' AS check_name, 12 AS expected, (SELECT COUNT(*) FROM nodes) AS actual
-  UNION ALL SELECT 'Relationships', 11, (SELECT COUNT(*) FROM rels)
-  UNION ALL SELECT 'Cross-domain relationships (Procurement to Logistics)', 2,
-    (SELECT COUNT(*) FROM rels WHERE value:targetTermId::STRING IN
-       (SELECT t.value:termId::STRING FROM g, LATERAL FLATTEN(INPUT => g:terms) t WHERE t.value:domain::STRING = 'Logistics')
-     AND value:sourceTermId::STRING IN
-       (SELECT t.value:termId::STRING FROM g, LATERAL FLATTEN(INPUT => g:terms) t WHERE t.value:domain::STRING = 'Procurement'))
-  UNION ALL SELECT 'Representations', 12, (SELECT COUNT(*) FROM reps)
-  UNION ALL SELECT 'Metrics linked to a semantic view metric', 5,
-    (SELECT COUNT(*) FROM reps WHERE value:subObjectType::STRING = 'METRIC' AND value:validity::STRING = 'VALID')
-);
-
--- -----------------------------------------------------------------------------
--- CHECK 4 - after the Cortex Sense build
--- A context that is still building shows a last-processed date in 1970.
--- The second row looks up T320, a table outside the semantic view. The first
--- build can miss tables that are minutes old: if the first row passes and the
--- second still says not yet, run Part 1 of sense.sql again to rebuild.
--- Re-run this block every few minutes until both rows say PASS.
--- -----------------------------------------------------------------------------
-USE ROLE SENSE_ONTOLOGY_ROLE;
-USE WAREHOUSE SENSE_ONTOLOGY_WH;
-SELECT check_name, expected, actual,
-       IFF(actual = expected, 'PASS',
-           IFF(check_name LIKE 'T320%', 'FAIL (once the first row passes, run Part 1 of sense.sql again)',
-               'FAIL (still building, check again in a few minutes)')) AS result
-FROM (
-  SELECT 'PROCUREMENT context processed' AS check_name,
-         'processed' AS expected,
-         IFF(c.value:last_processed_at::STRING LIKE '1970%', 'building', 'processed') AS actual
-  FROM TABLE(FLATTEN(INPUT => PARSE_JSON(SYSTEM$CORTEX_AGENT_CORTEX_CONTEXT_BUILDER('{"action":"list-contexts"}')):response_structured:cortex_contexts)) c
-  WHERE c.value:database_name::STRING = 'SENSE_ONTOLOGY_QS'
-    AND c.value:name::STRING = 'PROCUREMENT'
-  UNION ALL
-  SELECT 'T320 (outside the semantic view) documented',
-         'documented',
-         IFF(COUNT_IF(d.value:entity_key::STRING = 'SENSE_ONTOLOGY_QS.SAP.T320') > 0, 'documented', 'not yet')
-  FROM TABLE(FLATTEN(INPUT => PARSE_JSON(SYSTEM$CORTEX_AGENT_CORTEX_CONTEXT(
-    '{"request_structured": {"query": "storage location", "fully_qualified_names": ["SENSE_ONTOLOGY_QS.SAP.T320"], "max_results": 1}}')):response_structured:documents)) d
-);
+  SELECT 'Supplier Count approved in Procurement' AS check_name, 'yes' AS expected,
+         IFF(EXISTS (SELECT 1 FROM nodes WHERE domain = 'Procurement' AND key = 'suppliercount'), 'yes', 'no') AS actual
+  UNION ALL SELECT 'Supplier Count linked to semantic view metric SUPPLIER_COUNT', 'yes',
+         IFF(EXISTS (SELECT 1 FROM reps WHERE key = 'suppliercount' AND metric = 'SUPPLIER_COUNT'), 'yes', 'no')
+  UNION ALL SELECT 'On-Time Delivery Rate approved in Procurement', 'yes',
+         IFF(EXISTS (SELECT 1 FROM nodes WHERE domain = 'Procurement' AND key = 'ontimedeliveryrate'), 'yes', 'no')
+  UNION ALL SELECT 'Carrier Reported On-Time Rate approved in Logistics', 'yes',
+         IFF(EXISTS (SELECT 1 FROM nodes WHERE domain = 'Logistics' AND key = 'carrierreportedontimerate'), 'yes', 'no')
+  UNION ALL SELECT 'On-Time Delivery Rate HAS_VARIANT Carrier Reported On-Time Rate', 'yes',
+         IFF(EXISTS (SELECT 1 FROM rels WHERE src = 'ontimedeliveryrate' AND type = 'HAS_VARIANT' AND tgt = 'carrierreportedontimerate'), 'yes', 'no')
+  UNION ALL SELECT 'A policy APPLIES_TO Supplier Count (any name)', 'yes',
+         IFF(EXISTS (SELECT 1 FROM rels r JOIN nodes p ON p.key = r.src AND p.kind = 'POLICY' AND p.domain = 'Procurement'
+                     WHERE r.type = 'APPLIES_TO' AND r.tgt = 'suppliercount'), 'yes', 'no')
+)
+UNION ALL
+SELECT 'Drafts still waiting for review (information only)', 'any',
+       (PARSE_JSON(SYSTEM$GET_ONTOLOGY_TERM_DRAFTS('Procurement')):count::INT
+        + PARSE_JSON(SYSTEM$GET_ONTOLOGY_TERM_DRAFTS('Logistics')):count::INT)::STRING, 'INFO';
 
 -- -----------------------------------------------------------------------------
 -- CHECK 5 - the answers to the Ask CoCo questions

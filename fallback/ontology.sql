@@ -14,43 +14,37 @@
 -- limitations under the License.
 
 -- =============================================================================
--- Step 2: define, approve and connect the business terms in Business Ontology.
+-- Fallback for Steps 2 and 3: define, approve and connect the business terms
+-- in SQL, instead of with the context-builder skill.
 --
--- Two teams own the meaning here, so there are two domains:
+-- Two teams own the meaning here, so there are two domains (setup.sql creates
+-- them empty):
 --   Procurement  owns suppliers, purchase orders, spend and the official
 --                on-time delivery rate used in performance reporting
 --   Logistics    owns shipments, carriers and the carrier-reported on-time
 --                rate it uses for carrier scorecards
 --
--- Run this file top to bottom (Run All). To look at the drafts before they are
--- approved, run Parts 1 and 2 first, then the rest.
--- Domains are account-wide. Part 1 stops if either name is already taken.
+-- Run this file top to bottom (Run All). If the skill already created some of
+-- these terms, the draft for each one comes back with "already exists" in its
+-- row's result and the file carries on.
 -- =============================================================================
 USE ROLE SENSE_ONTOLOGY_ROLE;
 USE WAREHOUSE SENSE_ONTOLOGY_WH;
 
 -- -----------------------------------------------------------------------------
--- Part 1: one domain per team. The [sense-ontology-qs] marker lets
--- teardown.sql recognise the domains this lab created.
+-- Part 1: confirm the two domains from setup.sql are there.
 -- -----------------------------------------------------------------------------
 EXECUTE IMMEDIATE $$
 DECLARE
-  taken EXCEPTION (-20001, 'A domain named Procurement or Logistics already exists in this account. If it is left over from this lab, run teardown.sql and then setup.sql. If another guide created it, run that guide''s clean up first.');
+  missing EXCEPTION (-20003, 'The Procurement and Logistics domains are missing. Run setup.sql first.');
 BEGIN
-  IF (EXISTS (
-        SELECT 1
-        FROM TABLE(FLATTEN(INPUT => PARSE_JSON(SYSTEM$GET_ONTOLOGY_SUMMARY()):domains)) d
-        WHERE d.value:name::STRING IN ('Procurement', 'Logistics'))) THEN
-    RAISE taken;
+  IF ((SELECT COUNT(*) FROM TABLE(FLATTEN(INPUT => PARSE_JSON(SYSTEM$GET_ONTOLOGY_SUMMARY()):domains)) d
+       WHERE d.value:name::STRING IN ('Procurement', 'Logistics')) < 2) THEN
+    RAISE missing;
   END IF;
-  RETURN 'Domain names are free';
+  RETURN 'Both domains are ready';
 END;
 $$;
-
-SELECT SYSTEM$CREATE_ONTOLOGY_DOMAIN('Procurement',
-  'Suppliers, materials, purchase orders, spend and delivery performance. Steward: Procurement data steward. [sense-ontology-qs]');
-SELECT SYSTEM$CREATE_ONTOLOGY_DOMAIN('Logistics',
-  'Shipments, carriers and carrier scorecards. Steward: Logistics and carrier management. [sense-ontology-qs]');
 
 -- -----------------------------------------------------------------------------
 -- Part 2: draft the 12 nodes. A draft is a proposal: agents don't see it
@@ -79,10 +73,31 @@ SELECT SYSTEM$DRAFT_ONTOLOGY_TERM('{"name": "Carrier Reported On-Time Rate", "do
 -- Part 3: approve the drafts. Each team approves its own domain; in a real
 -- account each domain's steward runs its line. The history read-back in Part 6
 -- records who approved and with which role.
--- Expected: "approved": 9 for Procurement and "approved": 3 for Logistics.
+-- It approves only drafts written by hand (sourceType MANUAL), such as the
+-- ones above. Drafts Cortex Sense proposed stay in the queue for review.
+-- Expected: 9 approved in Procurement and 3 in Logistics.
 -- -----------------------------------------------------------------------------
-SELECT SYSTEM$APPROVE_ALL_ONTOLOGY_TERMS('[]', 'ACTIVE', '{"domain":"Procurement"}');
-SELECT SYSTEM$APPROVE_ALL_ONTOLOGY_TERMS('[]', 'ACTIVE', '{"domain":"Logistics"}');
+EXECUTE IMMEDIATE $$
+DECLARE
+  domains ARRAY DEFAULT ['Procurement', 'Logistics'];
+  report STRING DEFAULT '';
+BEGIN
+  FOR i IN 0 TO ARRAY_SIZE(domains) - 1 DO
+    LET d STRING := domains[i];
+    LET ids ARRAY := (SELECT ARRAY_AGG(t.value:termId::STRING)
+                      FROM TABLE(FLATTEN(INPUT => PARSE_JSON(SYSTEM$GET_ONTOLOGY_TERM_DRAFTS(:d)):terms)) t
+                      WHERE t.value:sourceType::STRING = 'MANUAL');
+    IF (ARRAY_SIZE(ids) = 0) THEN
+      report := report || d || ': nothing to approve. ';
+    ELSE
+      LET id_list STRING := ids::STRING;
+      LET r STRING := (SELECT SYSTEM$APPROVE_ALL_ONTOLOGY_TERMS(:id_list));
+      report := report || d || ': ' || r || ' ';
+    END IF;
+  END FOR;
+  RETURN report;
+END;
+$$;
 
 -- -----------------------------------------------------------------------------
 -- Part 4: connect the nodes. Two relationships cross from Procurement to
@@ -138,7 +153,7 @@ SELECT SYSTEM$CREATE_ONTOLOGY_ASSOCIATION('Logistics.Carrier',
 
 -- -----------------------------------------------------------------------------
 -- Part 6: read it back. A call that returns "error": false has not necessarily
--- been saved, so count what the ontology actually holds (checks.sql CHECK 3
+-- been saved, so count what the ontology actually holds (checks.sql CHECK 4
 -- does the same with PASS/FAIL), then see who approved the official metric.
 -- -----------------------------------------------------------------------------
 SELECT d.value:name::STRING AS domain,

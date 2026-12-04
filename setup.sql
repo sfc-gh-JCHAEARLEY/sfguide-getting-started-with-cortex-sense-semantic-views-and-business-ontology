@@ -24,8 +24,10 @@
 --   - carriers report a 90% on-time rate, but the official rate is 66.67%
 --
 -- The data is synthetic and fixed, so everyone gets the same rows and answers.
--- Re-running this script resets the data. It does not touch ontology domains
--- or Cortex Sense contexts; teardown.sql removes those.
+-- Re-running this script resets the data and deletes the Cortex Sense context,
+-- so run semantic_view.sql and Step 2 again afterwards. It keeps this lab's two
+-- ontology domains and their contents; to start over completely, run
+-- teardown.sql first.
 -- =============================================================================
 
 -- -----------------------------------------------------------------------------
@@ -58,6 +60,33 @@ CREATE WAREHOUSE IF NOT EXISTS SENSE_ONTOLOGY_WH
 GRANT USAGE, OPERATE ON WAREHOUSE SENSE_ONTOLOGY_WH TO ROLE SENSE_ONTOLOGY_ROLE;
 
 -- Re-running this script resets the lab data: it replaces SENSE_ONTOLOGY_QS.
+-- Any Cortex Sense context in it is deleted first, so it stops refreshing.
+EXECUTE IMMEDIATE $$
+DECLARE
+  report STRING DEFAULT '';
+  c CURSOR FOR
+    SELECT c.value:schema_name::STRING AS sch, c.value:name::STRING AS nm
+    FROM TABLE(FLATTEN(INPUT => PARSE_JSON(SYSTEM$CORTEX_AGENT_CORTEX_CONTEXT_BUILDER('{"action":"list-contexts"}')):response_structured:cortex_contexts)) c
+    WHERE c.value:database_name::STRING = 'SENSE_ONTOLOGY_QS';
+BEGIN
+  FOR rec IN c DO
+    LET payload STRING := OBJECT_CONSTRUCT('action', 'delete-context', 'parameters',
+      OBJECT_CONSTRUCT('name', rec.nm, 'database_name', 'SENSE_ONTOLOGY_QS', 'schema_name', rec.sch))::STRING;
+    BEGIN
+      LET r STRING := (SELECT SYSTEM$CORTEX_AGENT_CORTEX_CONTEXT_BUILDER(:payload));
+      report := report || rec.sch || '.' || rec.nm || ': ' || IFF(PARSE_JSON(r):error::BOOLEAN, 'not deleted: ' || r, 'deleted') || '. ';
+    EXCEPTION
+      WHEN OTHER THEN
+        report := report || rec.sch || '.' || rec.nm || ': not deleted: ' || SQLERRM || '. ';
+    END;
+  END FOR;
+  RETURN IFF(report = '', 'No Cortex Sense context to remove.', report);
+EXCEPTION
+  WHEN OTHER THEN
+    RETURN 'Cortex Sense is not available to this role, so no context was checked: ' || SQLERRM;
+END;
+$$;
+
 CREATE OR REPLACE DATABASE SENSE_ONTOLOGY_QS;
 GRANT OWNERSHIP ON DATABASE SENSE_ONTOLOGY_QS TO ROLE SENSE_ONTOLOGY_ROLE;
 
@@ -586,7 +615,105 @@ SELECT * FROM VALUES ('043','Electronics'),('044','Chemicals'),('045','Metals'),
 
 
 -- -----------------------------------------------------------------------------
--- Done. Expected: 17 tables in SENSE_ONTOLOGY_QS.SAP. checks.sql CHECK 1 confirms it.
+-- Part 3 (SENSE_ONTOLOGY_ROLE): the two team domains and the glossary source.
+--
+-- The domains start empty. In Step 2 the context-builder skill fills
+-- Procurement with drafts for you to approve; in Step 3 you add Logistics'
+-- terms. The [sense-ontology-qs] marker in each description lets teardown.sql
+-- recognise the domains this lab created.
+-- -----------------------------------------------------------------------------
+EXECUTE IMMEDIATE $$
+DECLARE
+  taken EXCEPTION (-20001, 'A domain named Procurement or Logistics already exists and was not created by this lab. Run that guide''s clean up first, then run setup.sql again.');
+  domains ARRAY DEFAULT ['Procurement', 'Logistics'];
+  descriptions ARRAY DEFAULT [
+    'Suppliers, materials, purchase orders, spend and delivery performance. Steward: Procurement data steward. [sense-ontology-qs]',
+    'Shipments, carriers and carrier scorecards. Steward: Logistics and carrier management. [sense-ontology-qs]'];
+  report STRING DEFAULT '';
+BEGIN
+  FOR i IN 0 TO ARRAY_SIZE(domains) - 1 DO
+    LET d STRING := domains[i];
+    LET info VARIANT := (SELECT PARSE_JSON(SYSTEM$GET_ONTOLOGY_DOMAIN(:d)));
+    IF (NOT info:error::BOOLEAN) THEN
+      IF (NOT CONTAINS(COALESCE(info:description::STRING, ''), '[sense-ontology-qs]')) THEN
+        RAISE taken;
+      END IF;
+      report := report || d || ': already set up. ';
+    ELSE
+      LET descr STRING := descriptions[i];
+      LET r STRING := (SELECT SYSTEM$CREATE_ONTOLOGY_DOMAIN(:d, :descr));
+      report := report || d || ': ' || IFF(PARSE_JSON(r):error::BOOLEAN, 'create failed: ' || r, 'created') || '. ';
+    END IF;
+  END FOR;
+  RETURN report;
+END;
+$$;
+
+-- The glossary (glossary.md in this repo) as a file on a stage, where the
+-- context-builder skill can read it as a source. Keep this text the same as
+-- glossary.md.
+CREATE STAGE IF NOT EXISTS SENSE_ONTOLOGY_QS.SAP.SENSE_SOURCES
+  COMMENT = 'Source files for the Cortex Sense context';
+COPY INTO @SENSE_ONTOLOGY_QS.SAP.SENSE_SOURCES/glossary.md
+  FROM (SELECT $$# Procurement glossary
+
+Definitions the Procurement team uses in performance reporting. Data lives in
+SENSE_ONTOLOGY_QS.SAP; metrics are calculated in the semantic view
+SENSE_ONTOLOGY_QS.SAP.PROCUREMENT_SV.
+
+## Supplier
+
+A company we buy materials from. Every supplier has a record in the vendor
+master table (LFA1). Also called a vendor or supply partner.
+
+## Vendor Account Group
+
+The code on a vendor master record (column KTOKK) that classifies a supplier:
+ZSTR is a strategic partner, ZSTD a standard vendor and ZPRB a probationary
+vendor. The code table T077K holds the full list and flags which groups count
+as active (column EXCLUDE_FROM_ACTIVE_COUNT).
+
+## Material
+
+A purchased item in the material master (MARA), identified by material number
+and grouped by material group.
+
+## Purchase Order
+
+An order line placed with a supplier for a material (EKPO). Its net value is
+Procurement Spend.
+
+## Supplier Count
+
+The official supplier count used in all reporting: the number of active
+suppliers, meaning vendors whose account group counts as active (ZSTR or
+ZSTD). Probationary vendors are not counted. Calculated by the semantic view
+metric LFA1.SUPPLIER_COUNT.
+
+## Vendor Record Count
+
+Every vendor record on file, including probationary vendors. The vendor master
+data team uses it for maintenance. It is never reported as the supplier count.
+Calculated by LFA1.VENDOR_RECORD_COUNT.
+
+## Procurement Spend
+
+Total net value of purchase order lines, in USD, across every supplier.
+Calculated by EKPO.PROCUREMENT_SPEND.
+
+## On-Time Delivery Rate
+
+The official on-time delivery rate used in performance reporting: the percent
+of delivered shipments (status D) that arrived on or before the planned
+delivery date, measured from our own receipts in LIKP. Calculated by
+LIKP.ON_TIME_DELIVERY_RATE.$$)
+  FILE_FORMAT = (TYPE = CSV COMPRESSION = NONE FIELD_DELIMITER = NONE RECORD_DELIMITER = NONE
+                 FIELD_OPTIONALLY_ENCLOSED_BY = NONE ESCAPE_UNENCLOSED_FIELD = NONE)
+  SINGLE = TRUE OVERWRITE = TRUE HEADER = FALSE;
+
+-- -----------------------------------------------------------------------------
+-- Done. Expected: 17 tables, 2 empty domains and the staged glossary.
+-- checks.sql CHECK 1 confirms it.
 -- -----------------------------------------------------------------------------
 SELECT COUNT(*) AS sap_tables
 FROM SENSE_ONTOLOGY_QS.INFORMATION_SCHEMA.TABLES

@@ -19,10 +19,10 @@
 -- PROCUREMENT_SV covers 11 of the 17 tables. It computes each metric once, so
 -- every tool and agent that queries it gets the same number. It holds both the
 -- official metrics and their look-alikes, because some teams rely on the
--- look-alikes. Saying which one is official is the ontology's job (Step 2).
+-- look-alikes. Saying which one is official is the ontology's job (Steps 2 and 3).
 --
 -- Six tables are deliberately left out of the view: QUAL_MATRIX, BSEG, COEP,
--- VBAP, KONV and T320 (storage locations). Cortex Sense finds them in Step 3.
+-- VBAP, KONV and T320 (storage locations). Cortex Sense finds them in Step 2.
 -- =============================================================================
 USE ROLE SENSE_ONTOLOGY_ROLE;
 USE WAREHOUSE SENSE_ONTOLOGY_WH;
