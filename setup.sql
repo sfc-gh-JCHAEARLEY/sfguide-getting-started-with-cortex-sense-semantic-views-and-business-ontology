@@ -14,7 +14,7 @@
 -- limitations under the License.
 
 -- =============================================================================
--- Getting Started with Cortex Sense, Semantic Views, and Business Ontology
+-- Ground Agents in Governed Definitions with Business Ontology, Cortex Sense, and Semantic Views
 -- Setup script: run this once, top to bottom (Run All).
 --
 -- A manufacturer runs procurement on SAP. Its tables use SAP's short German
@@ -45,9 +45,12 @@ SET MY_USER = '"' || CURRENT_USER() || '"';
 GRANT ROLE SENSE_ONTOLOGY_ROLE TO USER IDENTIFIER($MY_USER);
 
 -- CoCo and Cortex Agents need CORTEX_USER. Building a Cortex Sense context needs
--- CORTEX_SENSE_USER. Creating an ontology domain needs CREATE ONTOLOGY DOMAIN.
+-- CORTEX_SENSE_BUILDER. CORTEX_SENSE_USER grants the same access today and is
+-- granted too, so the script works either way. Creating an ontology domain needs
+-- CREATE ONTOLOGY DOMAIN.
 -- Running the optional eval with $context-builder needs EXECUTE TASK.
 GRANT DATABASE ROLE SNOWFLAKE.CORTEX_USER TO ROLE SENSE_ONTOLOGY_ROLE;
+GRANT DATABASE ROLE SNOWFLAKE.CORTEX_SENSE_BUILDER TO ROLE SENSE_ONTOLOGY_ROLE;
 GRANT DATABASE ROLE SNOWFLAKE.CORTEX_SENSE_USER TO ROLE SENSE_ONTOLOGY_ROLE;
 GRANT CREATE ONTOLOGY DOMAIN ON ACCOUNT TO ROLE SENSE_ONTOLOGY_ROLE;
 GRANT EXECUTE TASK ON ACCOUNT TO ROLE SENSE_ONTOLOGY_ROLE;

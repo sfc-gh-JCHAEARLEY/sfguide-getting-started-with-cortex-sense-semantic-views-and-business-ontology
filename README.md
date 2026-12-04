@@ -1,6 +1,6 @@
-# Getting Started with Cortex Sense, Semantic Views, and Business Ontology
+# Ground Agents in Governed Definitions with Business Ontology, Cortex Sense, and Semantic Views
 
-Companion repo for the Snowflake guide **[Getting Started with Cortex Sense, Semantic Views, and Business Ontology](https://www.snowflake.com/en/developers/guides/getting-started-with-cortex-sense-semantic-views-and-business-ontology/)**.
+Companion repo for the Snowflake guide **[Ground Agents in Governed Definitions with Business Ontology, Cortex Sense, and Semantic Views](https://www.snowflake.com/en/developers/guides/getting-started-with-cortex-sense-semantic-views-and-business-ontology/)**.
 
 A manufacturer's SAP procurement data has two numbers with a plausible look-alike: the supplier count (14, not the 15 vendor records) and the on-time delivery rate (66.67%, not the 90% carriers report). In the guide you calculate the metrics in a semantic view, use the `/context-builder` skill in Cortex Code to have Cortex Sense read the data and propose Business Ontology terms, approve them and add what only people know, and ask CoCo in plain English.
 
