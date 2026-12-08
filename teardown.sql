@@ -16,17 +16,48 @@
 -- =============================================================================
 -- Clean up: remove everything this quickstart created.
 --
--- Run this file top to bottom (Run All). Part 1 runs as the lab role and
--- removes the Cortex Sense contexts and the two ontology domains. Part 2 runs
--- as ACCOUNTADMIN and drops the database, warehouse, role and API integration.
+-- Run this file top to bottom (Run All). Part 1 removes the Cortex Sense
+-- contexts, first as ACCOUNTADMIN and then as the lab role, and the two
+-- ontology domains. Part 2 runs as ACCOUNTADMIN and drops the database,
+-- warehouse, role and API integration.
 --
 -- Ontology domains are account-level, so dropping the database does not
 -- remove them.
 -- =============================================================================
 
 -- -----------------------------------------------------------------------------
--- Part 1: Cortex Sense context and ontology domains (lab role)
+-- Part 1: Cortex Sense contexts and ontology domains
 -- -----------------------------------------------------------------------------
+-- A context is owned by the role that was active when it was built. If CoCo
+-- ran as ACCOUNTADMIN, the lab role can't see the context, so delete those
+-- first as ACCOUNTADMIN. A context this pass can't delete is reported, and the
+-- lab-role pass below removes the rest.
+USE ROLE ACCOUNTADMIN;
+USE WAREHOUSE SENSE_ONTOLOGY_WH;
+EXECUTE IMMEDIATE $$
+DECLARE
+  report STRING DEFAULT '';
+  c CURSOR FOR
+    SELECT c.value:database_name::STRING AS db, c.value:schema_name::STRING AS sch, c.value:name::STRING AS nm
+    FROM TABLE(FLATTEN(INPUT => PARSE_JSON(SYSTEM$CORTEX_AGENT_CORTEX_CONTEXT_BUILDER('{"action":"list-contexts"}')):response_structured:cortex_contexts)) c
+    WHERE c.value:database_name::STRING = 'SENSE_ONTOLOGY_QS';
+BEGIN
+  FOR rec IN c DO
+    LET payload STRING := OBJECT_CONSTRUCT('action', 'delete-context', 'parameters',
+      OBJECT_CONSTRUCT('name', rec.nm, 'database_name', rec.db, 'schema_name', rec.sch))::STRING;
+    -- A failed call raises an error; report it and carry on with the clean up.
+    BEGIN
+      LET r STRING := (SELECT SYSTEM$CORTEX_AGENT_CORTEX_CONTEXT_BUILDER(:payload));
+      report := report || rec.sch || '.' || rec.nm || ': ' || IFF(PARSE_JSON(r):error::BOOLEAN, 'not deleted: ' || r, 'deleted') || '. ';
+    EXCEPTION
+      WHEN OTHER THEN
+        report := report || rec.sch || '.' || rec.nm || ': not deleted: ' || SQLERRM || '. ';
+    END;
+  END FOR;
+  RETURN IFF(report = '', 'No Cortex Sense contexts in SENSE_ONTOLOGY_QS.', report);
+END;
+$$;
+
 USE ROLE SENSE_ONTOLOGY_ROLE;
 USE WAREHOUSE SENSE_ONTOLOGY_WH;
 
